@@ -29,16 +29,20 @@ class PropertyService:
             aggregates = result["aggregates"]
 
             if not aggregates:
-                asset_properties_aggregates[prop_name] = {}
+                asset_properties_aggregates[prop_name] = []
                 continue
 
-            aggregate_values = {}
+            buckets = []
             for aggregate in aggregates:
-                agg_type = list(aggregate["value"].keys())[0]
-                agg_value = aggregate["value"][agg_type]
-                aggregate_values[agg_type] = agg_value
-                break
+                ts = aggregate.get("timestamp", {}).get("timeInSeconds")
+                values = aggregate.get("value", {})
+                buckets.append(
+                    {
+                        "timestamp": ts,
+                        "values": values,
+                    }
+                )
 
-            asset_properties_aggregates[prop_name] = aggregate_values
+            asset_properties_aggregates[prop_name] = buckets
 
         return asset_properties_aggregates

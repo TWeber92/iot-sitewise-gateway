@@ -7,25 +7,26 @@ import boto3
 from botocore.client import Config
 from dotenv import load_dotenv
 
-# ---------------------------------------------------------
-# Deterministic history settings
-# ---------------------------------------------------------
-# Fixed anchor so the data always falls inside a known window (2025) and
-# never drifts with the day the script is run. Noon avoids sitting exactly
-# on a "2025-01-01 00:00 UTC" boundary, which an exclusive startDate drops.
 BASE_TIME = datetime(2025, 1, 1, 12, tzinfo=timezone.utc)
-rng = random.Random(42)  # fixed seed: same values on every run
+rng = random.Random(42)
 
 
-def generate_history(base_val, variance, points=50, step_hours=24, is_int=False):
+def generate_history(
+    base_val,
+    variance,
+    points=1440,
+    step_minutes=5,
+    is_int=False,
+):
     """Generates TQV (time-quality-value) history, oldest first.
 
-    Every 10th point is BAD quality so a qualities=["GOOD"] filter has work
-    to do: 50 points -> 45 GOOD, 5 BAD.
+    Default 1440 points at 5-minute steps = 5 days of telemetry starting
+    2025-01-01 12:00 UTC, giving plenty of samples for 5m, 15m, 1h, and 1d
+    aggregate buckets while keeping deterministic values.
     """
     history = []
     for i in range(points):
-        ts = int((BASE_TIME + timedelta(hours=i * step_hours)).timestamp())
+        ts = int((BASE_TIME + timedelta(minutes=i * step_minutes)).timestamp())
         val = base_val + rng.uniform(-variance, variance)
         if is_int:
             val_obj = {"integerValue": int(val)}

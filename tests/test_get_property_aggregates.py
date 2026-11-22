@@ -1,4 +1,3 @@
-import json
 from src.repository.property_repository import PropertyRepository
 from src.service.property_service import PropertyService
 from src.controller.property_controller import PropertyController
@@ -19,9 +18,28 @@ def test_returns_aggregates_for_matching_properties(mock_client):
     }
 
     def get_aggregates(
-        assetId, propertyId, aggregateTypes, resolution, startDate, endDate, maxResults
+        assetId,
+        propertyId,
+        aggregateTypes,
+        resolution,
+        startDate,
+        endDate,
+        maxResults,
+        qualities=None,
     ):
-        return {"aggregatedValues": [{"value": {aggregateTypes[0]: 42.5}}]}
+        agg_type = aggregateTypes[0]
+        return {
+            "aggregatedValues": [
+                {
+                    "timestamp": {"timeInSeconds": 1677628800, "offsetInNanos": 0},
+                    "value": {agg_type: 42.5},
+                },
+                {
+                    "timestamp": {"timeInSeconds": 1677628860, "offsetInNanos": 0},
+                    "value": {agg_type: 45.0},
+                },
+            ]
+        }
 
     mock_client.get_asset_property_aggregates.side_effect = get_aggregates
 
@@ -40,12 +58,18 @@ def test_returns_aggregates_for_matching_properties(mock_client):
         }
     }
 
-    # 4. Act
+    # Act
     response = controller.get_property_aggregates(event)
 
-    # 5. Assert
+    # Assert
+    expected_buckets = [
+        {"timestamp": 1677628800, "values": {"SUM": 42.5}},
+        {"timestamp": 1677628860, "values": {"SUM": 45.0}},
+    ]
     assert response["statusCode"] == 200
     assert response["data"] == {
-        "Runtime": {"SUM": 42.5},
-        "Downtime": {"SUM": 42.5},
+        "Runtime": expected_buckets,
+        "Downtime": expected_buckets,
     }
+    assert "Temperature" not in response["data"]
+    assert mock_client.get_asset_property_aggregates.call_count == 2

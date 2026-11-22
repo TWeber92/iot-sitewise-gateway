@@ -10,6 +10,7 @@ class PropertyRepository:
         interval: str,
         start_ts: int,
         end_ts: int,
+        max_results: int = 100,
     ) -> list:
         asset_response = self.client.describe_asset(assetId=asset_id)
         asset_properties = {
@@ -40,7 +41,7 @@ class PropertyRepository:
                 resolution=interval,
                 startDate=start_ts,
                 endDate=end_ts,
-                maxResults=10,
+                maxResults=max_results,
             )
 
             results.append(
