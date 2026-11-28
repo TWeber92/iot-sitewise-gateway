@@ -37,10 +37,24 @@ class AssetService:
             asset_id, allowed_suffixes
         )
         formatted_values = [
-            {"name": pv["name"], "value": round(pv["value"], 2)}
+            {
+                "name": pv["name"],
+                "value": (
+                    round(pv["value"], 2)
+                    if isinstance(pv["value"], float)
+                    else pv["value"]
+                ),
+                "unit": pv["unit"],
+                "dataType": pv["dataType"],
+                "quality": pv["quality"],
+                "timestamp": pv["timestamp"],
+            }
             for pv in property_values
         ]
-        return {prop["name"]: prop["value"] for prop in formatted_values}
+        return {
+            prop["name"]: {k: v for k, v in prop.items() if k != "name"}
+            for prop in formatted_values
+        }
 
     def get_asset_property_historical_values(self, event):
         body = event["body"]

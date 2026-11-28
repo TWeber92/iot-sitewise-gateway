@@ -60,6 +60,8 @@ def make_line(asset_id, name, status, speed, downtime, children):
             "schedule": "24/7",
             "machineDowntime": downtime,
         },
+        "units": {"speed": "m/min", "machineDowntime": "min"},
+        "latest": {},
         "hierarchies": [{"id": f"{asset_id}-hierarchy", "name": "Contains Machines"}],
         "children": children,
         "history": {
@@ -101,6 +103,12 @@ def make_machine(asset_id, name, status, base_temp, base_torque):
         "name": name,
         "status": status,
         "properties": props,
+        "units": {
+            "X1 Servo Motor Temperature": "°F",
+            "X1 Positioning Average Torque": "N·m",
+            "X1 Insulation Resistance": "MΩ",
+        },
+        "latest": {},  # empty = GOOD and about 5 seconds old
         "hierarchies": [],
         "children": [],
         "history": history,
@@ -142,6 +150,10 @@ def build_assets():
             {"id": EXTRUDER_C_ID, "name": "Extruder C"},
         ],
     )
+    line_2["latest"] = {
+        "speed": {"quality": "GOOD", "ageSeconds": 5400},  # stale: line is down
+        "machineDowntime": {"quality": "GOOD", "ageSeconds": 5},  # still reporting
+    }
 
     extruder_a = make_machine(
         EXTRUDER_A_ID, "Extruder A", "ACTIVE", base_temp=215.4, base_torque=12.3
@@ -152,6 +164,14 @@ def build_assets():
     extruder_c = make_machine(
         EXTRUDER_C_ID, "Extruder C", "MAINTENANCE", base_temp=180.0, base_torque=8.5
     )
+    # Test the non-GOOD tile states on Extruder C
+    extruder_c["latest"] = {
+        "X1 Servo Motor Temperature": {"quality": "UNCERTAIN", "ageSeconds": 5},
+        "X1 Positioning Average Torque": {
+            "quality": "GOOD",
+            "ageSeconds": 7200,
+        },  # stale
+    }
 
     return [line_1, line_2, extruder_a, extruder_b, extruder_c]
 

@@ -1,4 +1,5 @@
 from src.common.logger import Logger
+import time
 
 # Deliberately small so the repository's loop must follow nextToken.
 # The real service returns much larger pages (up to 20,000 items).
@@ -72,14 +73,42 @@ class MockSiteWiseClient:
             return round(variance**0.5, 4)
         raise ValueError(f"Unsupported aggregate type: {agg_type}")
 
+    @staticmethod
+    def _data_type(value):
+        if isinstance(value, bool):  # bool before int: True is an int in Python
+            return "BOOLEAN"
+        if isinstance(value, int):
+            return "INTEGER"
+        if isinstance(value, float):
+            return "DOUBLE"
+        return "STRING"
+
+    @staticmethod
+    def _value_union(value):
+        if isinstance(value, bool):
+            return {"booleanValue": value}
+        if isinstance(value, int):
+            return {"integerValue": value}
+        if isinstance(value, float):
+            return {"doubleValue": value}
+        return {"stringValue": str(value)}
+
     def describe_asset(self, assetId):
         data = self._load_asset(assetId)
+        units = data.get("units", {})
         return {
             "assetId": data["id"],
             "assetName": data["name"],
             "assetStatus": {"state": data.get("status", "ACTIVE")},
             "assetProperties": [
-                {"id": f"{name}-id", "name": name} for name in data["properties"].keys()
+                {
+                    "id": f"{name}-id",
+                    "name": name,
+                    "dataType": self._data_type(value),
+                    # real SiteWise omits "unit" when none is defined
+                    **({"unit": units[name]} if name in units else {}),
+                }
+                for name, value in data["properties"].items()
             ],
             "assetHierarchies": data.get("hierarchies", []),
         }
@@ -94,15 +123,23 @@ class MockSiteWiseClient:
     def get_asset_property_value(self, assetId, propertyId):
         prop_name = propertyId.replace("-id", "")
         data = self._load_asset(assetId)
-
         latest_value = data["properties"].get(prop_name)
 
+        # real SiteWise returns no "propertyValue" key when nothing has been reported
         if latest_value is None:
-            return {"propertyValue": {"value": {"nullValue": {}}}}
-        if isinstance(latest_value, str):
-            return {"propertyValue": {"value": {"stringValue": latest_value}}}
-        else:
-            return {"propertyValue": {"value": {"doubleValue": latest_value}}}
+            return {}
+
+        meta = data.get("latest", {}).get(prop_name, {})
+        return {
+            "propertyValue": {
+                "value": self._value_union(latest_value),
+                "timestamp": {
+                    "timeInSeconds": int(time.time()) - meta.get("ageSeconds", 5),
+                    "offsetInNanos": 0,
+                },
+                "quality": meta.get("quality", "GOOD"),
+            }
+        }
 
     def get_asset_property_value_history(
         self,

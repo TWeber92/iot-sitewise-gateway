@@ -45,9 +45,20 @@ class AssetRepository:
             response = self.client.get_asset_property_value(
                 assetId=asset_id, propertyId=prop["id"]
             )
-            value_obj = response["propertyValue"]["value"]
-            latest_value = list(value_obj.values())[0]
-            property_values.append({"name": prop["name"], "value": latest_value})
+            reading = response.get("propertyValue")
+            if not reading:
+                continue  # nothing reported yet for this property
+            latest_value = next(iter(reading["value"].values()))
+            property_values.append(
+                {
+                    "name": prop["name"],
+                    "value": latest_value,
+                    "unit": prop.get("unit"),
+                    "dataType": prop.get("dataType"),
+                    "quality": reading.get("quality"),
+                    "timestamp": reading["timestamp"]["timeInSeconds"],
+                }
+            )
         return property_values
 
     def get_raw_historical_values(
