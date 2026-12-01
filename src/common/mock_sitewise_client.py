@@ -1,10 +1,13 @@
 from src.common.logger import Logger
 import time
+import hashlib
+import time
 
 # Deliberately small so the repository's loop must follow nextToken.
 # The real service returns much larger pages (up to 20,000 items).
 MOCK_PAGE_SIZE = 3
-
+STEP = 300  # 5-minute points
+RETENTION = 30 * 86400
 RESOLUTION_SECONDS = {
     "1m": 60,
     "5m": 300,
@@ -37,6 +40,39 @@ class MockSiteWiseClient:
             raise
         self._cache[asset_id] = data
         return data
+
+    @staticmethod
+    def _noise(prop, ts):  # -1..1, identical for identical inputs
+        h = hashlib.sha256(f"{prop}:{ts}".encode()).digest()
+        return int.from_bytes(h[:4], "big") / 2**31 - 1
+
+    def _point(self, prop, base, variance, ts, is_int):
+        val = max(0, base + self._noise(prop, ts) * variance)  # never negative
+        return {
+            "timestamp": {"timeInSeconds": ts, "offsetInNanos": 0},
+            "value": (
+                {"integerValue": int(val)} if is_int else {"doubleValue": round(val, 2)}
+            ),
+            "quality": "BAD" if (ts // STEP) % 10 == 9 else "GOOD",
+        }
+
+    def _series(self, data, prop_name, start, end):
+        base = data["properties"].get(prop_name)
+        variance = data.get("variance", {}).get(prop_name)
+        if variance is None:
+            return []
+        age = data.get("latest", {}).get(prop_name, {}).get("ageSeconds", 0)
+        now = (
+            int(time.time()) - age
+        )  # a stale property's history ends when it went stale
+        lo = now - RETENTION
+        start = lo if start is None else max(start, lo)
+        end = now if end is None else min(end, now)
+        first = (start // STEP + 1) * STEP  # startDate exclusive
+        return [
+            self._point(prop_name, base, variance, t, isinstance(base, int))
+            for t in range(first, end + 1, STEP)
+        ]
 
     @staticmethod
     def _to_epoch(d):
@@ -124,20 +160,31 @@ class MockSiteWiseClient:
         prop_name = propertyId.replace("-id", "")
         data = self._load_asset(assetId)
         latest_value = data["properties"].get(prop_name)
-
-        # real SiteWise returns no "propertyValue" key when nothing has been reported
         if latest_value is None:
             return {}
 
         meta = data.get("latest", {}).get(prop_name, {})
+        now = int(time.time())
+
+        # last hour of generated points, newest GOOD one wins (like the chart's latest)
+        recent = self._series(
+            data, prop_name, now - meta.get("ageSeconds", 0) - 3600, None
+        )
+        good = [p for p in recent if p["quality"] == "GOOD"]
+
+        if good:
+            value, ts = good[-1]["value"], good[-1]["timestamp"]
+        else:  # no series for this property (strings, flags, no variance entry)
+            value = self._value_union(latest_value)
+            ts = {"timeInSeconds": now - meta.get("ageSeconds", 5), "offsetInNanos": 0}
+
         return {
             "propertyValue": {
-                "value": self._value_union(latest_value),
-                "timestamp": {
-                    "timeInSeconds": int(time.time()) - meta.get("ageSeconds", 5),
-                    "offsetInNanos": 0,
-                },
-                "quality": meta.get("quality", "GOOD"),
+                "value": value,
+                "timestamp": ts,
+                "quality": meta.get(
+                    "quality", "GOOD"
+                ),  # seed overrides like UNCERTAIN still apply
             }
         }
 
@@ -154,10 +201,9 @@ class MockSiteWiseClient:
     ):
         prop_name = propertyId.replace("-id", "")
         data = self._load_asset(assetId)
-        items = list(data.get("history", {}).get(prop_name, []))
-
         start = self._to_epoch(startDate)
         end = self._to_epoch(endDate)
+        items = self._series(data, prop_name, start, end)
 
         # Filter and sort first, then slice into pages (the real service
         # paginates last). Boundaries: startDate exclusive, endDate inclusive
@@ -196,10 +242,9 @@ class MockSiteWiseClient:
     ):
         prop_name = propertyId.replace("-id", "")
         data = self._load_asset(assetId)
-        history_items = list(data.get("history", {}).get(prop_name, []))
-
         start = self._to_epoch(startDate)
         end = self._to_epoch(endDate)
+        history_items = self._series(data, prop_name, start, end)
         bucket_seconds = RESOLUTION_SECONDS.get(resolution)
         if bucket_seconds is None:
             raise ValueError(f"Unsupported resolution/interval: {resolution}")

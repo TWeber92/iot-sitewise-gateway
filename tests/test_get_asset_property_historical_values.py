@@ -2,7 +2,8 @@ from src.repository.asset_repository import AssetRepository
 from src.service.asset_service import AssetService
 from src.controller.asset_controller import AssetController
 
-from src.common.mock_sitewise_client import MockSiteWiseClient
+from src.common.mock_sitewise_client import MockSiteWiseClient, STEP
+import time
 
 
 def _point(ts, value, quality="GOOD"):
@@ -140,21 +141,14 @@ class FakeOort:
 
 
 def _seeded_asset():
-    day = 86400
-    t0 = 1735689600 + 12 * 3600  # 2025-01-01 12:00 UTC
-    history = [
-        _point(t0 + i * day, float(i), "BAD" if i % 5 == 4 else "GOOD")
-        for i in range(10)  # 10 points, 2 BAD, 8 GOOD
-    ]
     return {
         "id": "asset-1",
         "name": "Extruder A",
         "status": "ACTIVE",
         "properties": {"Temp": 200.0},
+        "variance": {"Temp": 2.5},
         "hierarchies": [],
         "children": [],
-        "history": {"Temp": history},
-        "aggregates": {},
     }
 
 
@@ -162,18 +156,19 @@ def test_repository_with_mock_client_filters_quality_and_pages():
     client = MockSiteWiseClient(FakeOort(_seeded_asset()))
     repo = AssetRepository(client)
 
-    start = 1735689600  # 2025-01-01 00:00 UTC
-    end = start + 30 * 86400
+    # 10 consecutive 5-minute steps in the recent past (start exclusive, end inclusive)
+    start = (int(time.time()) // STEP) * STEP - 20 * STEP
+    end = start + 10 * STEP
 
     all_good = repo.get_raw_historical_values(
         **_repo_args(
             property_id="Temp-id", start_date=start, end_date=end, max_results=100
         )
     )
-    assert len(all_good) == 8  # 10 points minus 2 BAD
+    assert len(all_good) == 9  # 10 points minus the 1 BAD (every 10th step is BAD)
     assert all(v["quality"] == "GOOD" for v in all_good)
 
-    # mock pages are 3 items, so 8 results proves the loop crossed pages
+    # mock pages are 3 items, so 9 results proves the loop crossed pages
     capped = repo.get_raw_historical_values(
         **_repo_args(
             property_id="Temp-id", start_date=start, end_date=end, max_results=5

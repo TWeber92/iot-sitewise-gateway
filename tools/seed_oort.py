@@ -1,46 +1,9 @@
 import os
 import json
-import random
-from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.client import Config
 from dotenv import load_dotenv
-
-BASE_TIME = datetime(2025, 1, 1, 12, tzinfo=timezone.utc)
-rng = random.Random(42)
-
-
-def generate_history(
-    base_val,
-    variance,
-    points=1440,
-    step_minutes=5,
-    is_int=False,
-):
-    """Generates TQV (time-quality-value) history, oldest first.
-
-    Default 1440 points at 5-minute steps = 5 days of telemetry starting
-    2025-01-01 12:00 UTC, giving plenty of samples for 5m, 15m, 1h, and 1d
-    aggregate buckets while keeping deterministic values.
-    """
-    history = []
-    for i in range(points):
-        ts = int((BASE_TIME + timedelta(minutes=i * step_minutes)).timestamp())
-        val = base_val + rng.uniform(-variance, variance)
-        if is_int:
-            val_obj = {"integerValue": int(val)}
-        else:
-            val_obj = {"doubleValue": round(val, 2)}
-
-        history.append(
-            {
-                "timestamp": {"timeInSeconds": ts, "offsetInNanos": 0},
-                "value": val_obj,
-                "quality": "BAD" if i % 10 == 9 else "GOOD",
-            }
-        )
-    return history
 
 
 # ---------------------------------------------------------
@@ -61,17 +24,13 @@ def make_line(asset_id, name, status, speed, downtime, children):
             "machineDowntime": downtime,
         },
         "units": {"speed": "m/min", "machineDowntime": "min"},
+        "variance": {
+            "machineDowntime": 2,
+            **({"speed": 5} if speed > 0 else {}),  # a stopped line has no speed series
+        },
         "latest": {},
         "hierarchies": [{"id": f"{asset_id}-hierarchy", "name": "Contains Machines"}],
         "children": children,
-        "history": {
-            "speed": generate_history(speed, 5, is_int=True) if speed > 0 else [],
-            "machineDowntime": generate_history(downtime, 2, is_int=True),
-        },
-        "aggregates": {
-            "speed": [{"value": {"AVERAGE": speed}}],
-            "machineDowntime": [{"value": {"SUM": downtime}}],
-        },
     }
 
 
@@ -86,18 +45,6 @@ def make_machine(asset_id, name, status, base_temp, base_torque):
         "X1 Insulation Resistance": 500.0,
     }
 
-    history = {
-        "X1 Servo Motor Temperature": generate_history(base_temp, 2.5),
-        "X1 Positioning Average Torque": generate_history(base_torque, 0.5),
-    }
-
-    aggregates = {
-        "X1 Servo Motor Temperature": [
-            {"value": {"AVERAGE": base_temp, "MAX": base_temp + 3}}
-        ],
-        "X1 Positioning Average Torque": [{"value": {"AVERAGE": base_torque}}],
-    }
-
     return {
         "id": asset_id,
         "name": name,
@@ -108,11 +55,13 @@ def make_machine(asset_id, name, status, base_temp, base_torque):
             "X1 Positioning Average Torque": "N·m",
             "X1 Insulation Resistance": "MΩ",
         },
+        "variance": {
+            "X1 Servo Motor Temperature": 2.5,
+            "X1 Positioning Average Torque": 0.5,
+        },
         "latest": {},  # empty = GOOD and about 5 seconds old
         "hierarchies": [],
         "children": [],
-        "history": history,
-        "aggregates": aggregates,
     }
 
 
